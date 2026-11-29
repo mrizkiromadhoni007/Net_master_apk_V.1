@@ -1,0 +1,6 @@
+{
+  "name": "IT Net Toolkit",
+  "description": "Professional Android field engineering toolkit for corporate networks, MikroTik RouterOS API, multi-vendor modems, GPON OLT/ONU diagnostics, CCTV RTSP, network printers, and SQLite/Keystore audit operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

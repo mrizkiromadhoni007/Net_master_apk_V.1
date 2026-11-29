@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">IT Net Toolkit</string>
+    <string name="app_subtitle">Field NOC &amp; Infrastructure Console</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_net_tools">Net Tools</string>
+    <string name="nav_infra">Infra &amp; Field</string>
+    <string name="nav_ops">Ops &amp; QA</string>
+    <string name="confirm_action_title">Confirm Configuration Change</string>
+    <string name="confirm_action_cancel">Cancel</string>
+    <string name="confirm_action_proceed">Apply Change</string>
+</resources>
