@@ -3,8 +3,7 @@ name: Build & Release Debug APK
 on:
   push:
     branches:
-      - main
-      - master
+      - "**"
   workflow_dispatch:
 
 permissions:
@@ -24,13 +23,31 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses and ensure platform SDK
+        run: |
+          SDK_MGR=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDK_MGR" ]; then
+            yes | "$SDK_MGR" --licenses >/dev/null 2>&1 || true
+            if grep -q "minorApiLevel = 1" app/build.gradle.kts app/build.gradle 2>/dev/null; then
+              "$SDK_MGR" "platforms;android-36.1" >/dev/null 2>&1 || true
+            fi
+          fi
 
-      - name: Set up Gradle from wrapper properties
+      - name: Detect Gradle version
+        id: gradle-ver
+        run: |
+          if [ -x "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "version=wrapper" >> "$GITHUB_OUTPUT"
+          else
+            VER=$(sed -n 's/.*gradle-\([0-9.]*\)-.*/\1/p' gradle/wrapper/gradle-wrapper.properties 2>/dev/null | head -n 1 || true)
+            if [ -z "$VER" ]; then VER="9.3.1"; fi
+            echo "version=$VER" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: wrapper
+          gradle-version: ${{ steps.gradle-ver.outputs.version }}
 
       - name: Prepare debug keystore and environment config
         run: |
@@ -54,15 +71,15 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          if [ -x "./gradlew" ]; then
-            ./gradlew :app:assembleDebug --no-daemon
+          if [ -x "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
           else
-            gradle :app:assembleDebug --no-daemon
+            gradle :app:assembleDebug --no-daemon --stacktrace
           fi
 
       - name: Collect APK and extract project metadata
         run: |
-          APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" 2>/dev/null | head -n 1 || true)
           if [ -z "$APK_PATH" ]; then
             echo "Error: Debug APK was not generated."
             exit 1
@@ -70,10 +87,13 @@ jobs:
           mkdir -p dist
           cp "$APK_PATH" dist/app-debug.apk
 
-          APP_NAME=$(grep -oP '(?<=<string name="app_name">).*(?=</string>)' app/src/main/res/values/strings.xml 2>/dev/null | head -n 1 || echo "Android App")
-          APP_ID=$(grep -oP 'applicationId\s*=?\s*["'\'']\K[^"'\'']+' app/build.gradle.kts app/build.gradle 2>/dev/null | head -n 1 || echo "unknown")
-          VER_NAME=$(grep -oP 'versionName\s*=?\s*["'\'']\K[^"'\'']+' app/build.gradle.kts app/build.gradle 2>/dev/null | head -n 1 || echo "1.0")
-          VER_NAME_CLEAN=$(echo "$VER_NAME" | tr -cd 'A-Za-z0-9._-')
+          APP_NAME=$(grep -oP '(?<=<string name="app_name">).*(?=</string>)' app/src/main/res/values/strings.xml 2>/dev/null | head -n 1 || true)
+          APP_ID=$(grep -oP 'applicationId\s*=?\s*["'\'']\K[^"'\'']+' app/build.gradle.kts app/build.gradle 2>/dev/null | head -n 1 || true)
+          VER_NAME=$(grep -oP 'versionName\s*=?\s*["'\'']\K[^"'\'']+' app/build.gradle.kts app/build.gradle 2>/dev/null | head -n 1 || true)
+
+          if [ -z "$APP_NAME" ]; then APP_NAME="Android App"; fi
+          if [ -z "$APP_ID" ]; then APP_ID="unknown"; fi
+          VER_NAME_CLEAN=$(echo "${VER_NAME:-1.0}" | tr -cd 'A-Za-z0-9._-')
           if [ -z "$VER_NAME_CLEAN" ]; then VER_NAME_CLEAN="1.0"; fi
 
           echo "APP_NAME=$APP_NAME" >> "$GITHUB_ENV"
@@ -88,18 +108,20 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VER_NAME }}-build.${{ github.run_number }}
-          name: "${{ env.APP_NAME }} v${{ env.VER_NAME }} (Build #${{ github.run_number }})"
-          make_latest: true
-          body: |
-            Automated installable debug APK built from Google AI Studio Android project.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${VER_NAME}-b${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          cat <<EOF > release_notes.md
+          Automated installable debug APK built from Google AI Studio Android project.
 
-            - **App Name:** ${{ env.APP_NAME }}
-            - **Application ID:** `${{ env.APP_ID }}`
-            - **Version:** `${{ env.VER_NAME }}` (Build #${{ github.run_number }})
-            - **Permanent Direct APK Download URL:**
-              `https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk`
-          files: |
-            dist/app-debug.apk
+          - **App Name:** ${APP_NAME}
+          - **Application ID:** \`${APP_ID}\`
+          - **Version:** \`${VER_NAME}\` (Build #${GITHUB_RUN_NUMBER})
+          - **Permanent Direct APK Download URL:**
+            https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk
+          EOF
+          gh release create "$TAG" dist/app-debug.apk \
+            --title "${APP_NAME} v${VER_NAME} (Build #${GITHUB_RUN_NUMBER})" \
+            --latest \
+            --notes-file release_notes.md
